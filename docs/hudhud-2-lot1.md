@@ -17,7 +17,7 @@ Autres règles :
 - La mission du jour rapporte 5 ⭐ au lieu de 3.
 - Les valeurs se règlent dans `TRACE_REWARD`, en haut du script.
 
-**Données de Youssef.**
+**Données de l'enfant.**
 - Au premier lancement, une copie de ses progrès est gardée sur l'appareil (clé `hudhud-v1-vor-lot1`).
 - La migration ajoute un journal des tracés (`traceLog`) et ne supprime rien.
 - Dans l'espace parent, le bouton « Revenir aux progrès d'avant la mise à jour » remet cette copie.
@@ -44,7 +44,7 @@ Contrôle : sans la règle de sécurité, 15 parties sur 40 contiennent un pièg
 
 Captures faites en simulation iPhone 13 et iPad. **Rien n'a été testé sur un vrai iPhone ni sur un vrai iPad.**
 
-## À tester avec Youssef (10 minutes)
+## À tester avec l'enfant (10 minutes)
 
 1. Écrire une lettre qu'il connaît déjà : il doit gagner des étoiles.
 2. L'écrire encore 3 fois, puis une 4e : à la 4e, il reçoit seulement un éloge.

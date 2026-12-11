@@ -1,6 +1,6 @@
 # Hudhud 2.0 — Backlog (11 déc. 2026)
 
-Hudhud Family Lab seulement. Un lot à la fois, avec les retours de Youssef avant le lot suivant. Hudhud Education (recherche à long terme) reste à part.
+Hudhud Family Lab seulement. Un lot à la fois, avec les retours de l'enfant avant le lot suivant. Hudhud Education (recherche à long terme) reste à part.
 
 ## Lot 2 — Révision espacée et erreurs (prochain)
 - Un fiche par lettre et par compétence : tentatives, réussites, erreurs, avec ou sans aide, dernière révision, niveau de maîtrise, prochaine date. Calendrier 1, 3, 7, 14 et 30 jours, adapté à la réussite.

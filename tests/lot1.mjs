@@ -26,7 +26,7 @@ const errors = [];
 page.on("pageerror", e => errors.push(String(e)));
 
 // État au format actuel (avant le lot 1) : 12 étoiles, la lettre ا déjà tracée, une sourate apprise
-const OLD = { stars: 12, seen: [0, 1, 2], traced: ["ar:0"], learned: [114], stickers: [], usage: {}, limit: 20, seenDe: [], seenNum: [], name: "Youssef", arName: "يوسف", day: null, learnDays: 4, lstats: {}, kstep: {}, breakEvery: 10 };
+const OLD = { stars: 12, seen: [0, 1, 2], traced: ["ar:0"], learned: [114], stickers: [], usage: {}, limit: 20, seenDe: [], seenNum: [], name: "Kind", arName: "طفل", day: null, learnDays: 4, lstats: {}, kstep: {}, breakEvery: 10 };
 await page.addInitScript(o => { if (!sessionStorage.getItem("seeded")) { localStorage.clear(); localStorage.setItem("hudhud-v1", JSON.stringify(o)); sessionStorage.setItem("seeded", "1"); } }, OLD);
 await page.goto(URL0);
 await page.waitForTimeout(500);
