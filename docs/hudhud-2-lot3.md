@@ -29,3 +29,19 @@ Branche `hudhud-2-lot3`, construite sur `main` (lots 1 et 2 en ligne). Rien de c
 - Référentiel de compétences et niveau réglable par le parent.
 - Audit des écrans : arabe, RTL, boutons, consignes.
 - Runner : perspective, sons, écran de fin.
+
+# Lot 3b : audit des écrans (12 déc. 2026)
+
+Branche `hudhud-2-lot3b`, construite sur `main`.
+
+Nouvel outil `tests/audit-ecrans.mjs`. Il parcourt les 10 écrans en simulation iPhone (375 px) et iPad (820 px) et contrôle trois points :
+- les zones tactiles font au moins 44 px ;
+- le texte arabe fait au moins 18 px ;
+- le texte arabe porte la balise `lang="ar"`.
+
+Avant : 22 boutons trop petits et 13 textes arabes trop petits.
+- Boutons « Anhören », « Zeig mir wie », lecture des versets, choix عربي/ABC/abc/123, thèmes des mots.
+- Noms arabes des mondes à 13,6 px et réponses arabes du quiz à 16,8 px.
+- Balise `lang="ar"` : rien à corriger.
+
+Après : aucun problème (`node tests/audit-ecrans.mjs --strict`). Lots 1, 2 et 3a toujours réussis. Les captures iPhone montrent que tout tient sans débordement. **Rien n'a été testé sur un vrai appareil.**

@@ -203,6 +203,10 @@ button:focus-visible, a:focus-visible { outline: 4px solid var(--sun); outline-o
 .options button.ok { border-color: var(--good); background: #d8f6e3 }
 .options button.ko { border-color: var(--bad); background: #ffe1e1 }
 .options button:disabled { cursor: default }
+/* Lot 3b (12.12.2026): Knöpfe mindestens 44 px für Kinderfinger, Arabisch mindestens 18 px */
+.say, .sets button, #themeChips button { min-height: 44px }
+.worlds [lang="ar"] { font-size: 1.15rem }
+.options button [lang="ar"] { font-size: 1.15rem }
 .feedback { min-height: 1.6em; text-align: center; font-weight: 800; font-size: 1.3rem; margin: 0 }
 .feedback.ok { color: var(--good) } .feedback.ko { color: var(--bad) }
 .result { text-align: center; display: grid; gap: 6px; justify-items: center }
@@ -340,7 +344,7 @@ button, a, input { touch-action: manipulation }
 .sheet a { color: var(--sea); font-weight: 600 }
 .limits { display: flex; flex-wrap: wrap; gap: 6px }
 .usage { font-variant-numeric: tabular-nums; font-weight: 800 }
-.play { border: 0; background: var(--sea-soft); color: var(--sea); width: 40px; height: 40px; border-radius: 50%; display: inline-grid; place-items: center; vertical-align: middle; flex: none }
+.play { border: 0; background: var(--sea-soft); color: var(--sea); width: 44px; height: 44px; border-radius: 50%; display: inline-grid; place-items: center; vertical-align: middle; flex: none }
 .play svg { width: 18px; height: 18px }
 .verse.playing { outline: 3px solid var(--sun); background: var(--sun-soft) !important }
 .vrow { display: flex; gap: 8px; align-items: flex-start }
