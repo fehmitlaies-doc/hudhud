@@ -357,6 +357,11 @@ button, a, input { touch-action: manipulation }
 .task.done { background: var(--leaf-soft) }
 .task.done .box2 { background: var(--leaf); border-color: var(--leaf); color: #fff }
 .task small { display: block; color: var(--muted); font-weight: 600 }
+.reviews { border-color: var(--sea) }
+.rvs { display: flex; flex-wrap: wrap; gap: 8px }
+.rv { border: 0; border-radius: 16px; background: var(--sea-soft); min-width: 60px; padding: 6px 12px; display: grid; justify-items: center; font-size: 1.6rem; font-weight: 800; line-height: 1.15 }
+.rv small { font-size: .8rem; color: var(--muted) }
+.rv.done { background: var(--leaf-soft) }
 /* Koran Schritt für Schritt */
 .steps { background: var(--sun-soft); border-radius: 20px; padding: 12px 14px; display: grid; gap: 10px }
 .steps h4 { margin: 0; font-size: 1.15rem }
@@ -452,6 +457,7 @@ body.no-scroll { overflow: hidden }
   </header>
   <p class="bubble" id="bubble" aria-live="polite">Salām! Ich bin Hudhud. Sammle Sterne, dann darfst du spielen!</p>
   <section class="mission" id="mission" aria-label="Mission des Tages"></section>
+  <section class="mission reviews" id="reviews" aria-label="Meine Wiederholungen" hidden></section>
 
   <nav class="worlds" role="tablist" aria-label="Welten">
     <button role="tab" id="tab-buchstaben" data-tab="buchstaben" class="c-sun"><span class="pic" aria-hidden="true">🔤</span>Buchstaben<span lang="ar">الحُرُوف</span></button>
@@ -800,6 +806,71 @@ const arNum = n => String(n).replace(/\d/g, d => "٠١٢٣٤٥٦٧٨٩"[d]);
 const $ = id => document.getElementById(id);
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
+// ---------- Belohnungen fürs Schreiben (Lot 1, 11.12.2026) ----------
+// Erstes Mal: 3 Sterne. Fällige Wiederholung (Lot 2: nach 1, 3, 7, 14, 30 Tagen): 2 Sterne.
+// Nochmal am selben Tag: 1 Stern, bis zu 3 Mal pro Buchstabe und Tag (danach Lob ohne Stern, damit er auch andere Buchstaben übt).
+// Ein Fehler kostet nie Sterne. Werte zum Ausprobieren, leicht anzupassen.
+const TRACE_REWARD = { first: 3, review: 2, repeat: 1, repeatsPerDay: 3 };
+const localDay = (ms = Date.now()) => new Date(ms - new Date(ms).getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+function traceReward(entry, day, due) {
+  if (!entry || !entry.n) return { stars: TRACE_REWARD.first, kind: "first" };
+  if (due) return { stars: TRACE_REWARD.review, kind: "review" };
+  const paid = entry.day === day ? entry.paid || 0 : 0;
+  if (paid < TRACE_REWARD.repeatsPerDay) return { stars: TRACE_REWARD.repeat, kind: "repeat" };
+  return { stars: 0, kind: "capped" };
+}
+// Verbucht einen gültigen Versuch; gibt die Belohnung zurück (ein Versuch wird nur einmal verbucht)
+function recordTrace(log, key, day, due) {
+  const e = log[key] || { n: 0, last: null, day: null, paid: 0 };
+  const r = traceReward(e, day, due);
+  if (e.day !== day) { e.day = day; e.paid = 0; }
+  if (r.kind === "repeat") e.paid++;
+  e.n++; e.last = day; log[key] = e;
+  return r;
+}
+// ---------- Wiederholungen mit Abständen (Lot 2, 12.12.2026), nur auf diesem Gerät ----------
+// Allein geschafft, wenn fällig: eine Stufe höher, nächste Wiederholung nach 1, 3, 7, 14, dann 30 Tagen.
+// Nach einem Fehler geschafft: Stufe bleibt, morgen nochmal. Fehler: eine Stufe tiefer, morgen nochmal. Sterne werden nie abgezogen.
+// Höchstens 5 Wiederholungen pro Tag, auch nach einer langen Pause.
+const SRS = { intervals: [1, 3, 7, 14, 30], perDay: 5 };
+const addDays = (day, n) => new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
+const isDue = (sk, day) => !!(sk && sk.due && sk.due <= day);
+function recordSkill(skills, id, res, day) {
+  const sk = skills[id] || (skills[id] = { a: 0, ok: 0, err: 0, help: 0, last: null, lvl: 0, due: null });
+  const wasDue = !sk.due || sk.due <= day;
+  sk.a++;
+  if (res === "ok") { sk.ok++; if (wasDue) { sk.lvl = Math.min(SRS.intervals.length, sk.lvl + 1); sk.due = addDays(day, SRS.intervals[sk.lvl - 1]); } }
+  else if (res === "help") { sk.help++; sk.due = addDays(day, 1); }
+  else { sk.err++; sk.lvl = Math.max(0, sk.lvl - 1); sk.due = addDays(day, 1); }
+  sk.last = day;
+  return sk;
+}
+// Die fälligen Fähigkeiten: die ältesten zuerst, dann die schwierigsten
+function pickReviews(skills, day, n = SRS.perDay) {
+  const hard = x => x.err - x.ok;
+  return Object.keys(skills).filter(id => isDue(skills[id], day)).sort((a, b) => {
+    const x = skills[a], y = skills[b];
+    return (x.due < y.due ? -1 : x.due > y.due ? 1 : 0) || x.lvl - y.lvl || hard(y) - hard(x) || (a < b ? -1 : 1);
+  }).slice(0, n);
+}
+// Alte Daten behalten: wer einen Buchstaben schon geschrieben hat, bekommt einen Eintrag mit 1 Versuch
+function migrateState(s) {
+  if (!s.traceLog || typeof s.traceLog !== "object") s.traceLog = {};
+  (s.traced || []).forEach(k => { if (!s.traceLog[k]) s.traceLog[k] = { n: 1, last: null, day: null, paid: 0 }; });
+  if (!s.schema || s.schema < 2) s.schema = 2;
+  // Lot 2: aus dem Schreib-Journal und der Quiz-Statistik werden Fähigkeiten; die alten Daten bleiben unverändert
+  if (!s.skills || typeof s.skills !== "object") s.skills = {};
+  if (s.schema < 3) {
+    const day = localDay();
+    Object.entries(s.traceLog).forEach(([k, e]) => { const id = "trace:" + k, n = e.n || 1;
+      if (!s.skills[id]) s.skills[id] = { a: n, ok: n, err: 0, help: 0, last: e.last || null, lvl: 1, due: e.last ? addDays(e.last, 1) : day }; });
+    Object.entries(s.lstats || {}).forEach(([i, v]) => { const id = "quiz:ar:" + i, r = (Array.isArray(v) && v[0]) || 0, w = (Array.isArray(v) && v[1]) || 0;
+      if (!s.skills[id] && r + w) s.skills[id] = { a: r + w, ok: r, err: w, help: 0, last: null, lvl: r > w ? 1 : 0, due: day }; });
+    s.schema = 3;
+  }
+  return s;
+}
+
 // ---------- Fortschritt (nur auf diesem Gerät gespeichert) ----------
 const KEY = "hudhud-v1";
 let state = { stars: 0, seen: [], traced: [], learned: [], stickers: [], usage: {}, limit: 20, seenDe: [], seenNum: [], name: "", arName: "", day: null, learnDays: 0, lstats: {}, kstep: {}, breakEvery: 10 };
@@ -809,6 +880,13 @@ try {
   else { const old = JSON.parse(localStorage.getItem("hudhud-legacy")); if (old) state = { ...state, stars: old.stars || 0, seen: old.seen || [], learned: old.learned || [] }; }
 } catch (e) {}
 state.traced = state.traced.map(k => typeof k === "number" ? (k === 28 ? "ar:name" : "ar:" + k) : k);
+// Hudhud 2.0, Lot 1 (11.12.2026): Sicherung der alten Daten, dann Umstellung ohne Verlust
+const BACKUP_KEY = KEY + "-vor-lot1";
+try { const raw = localStorage.getItem(KEY); if (raw && !localStorage.getItem(BACKUP_KEY) && !(JSON.parse(raw) || {}).schema) localStorage.setItem(BACKUP_KEY, raw); } catch (e) {}
+// Lot 2 (12.12.2026): Sicherung der Daten von Lot 1, bevor die Wiederholungen dazukommen
+const BACKUP2_KEY = KEY + "-vor-lot2";
+try { const raw = localStorage.getItem(KEY); if (raw && !localStorage.getItem(BACKUP2_KEY) && (JSON.parse(raw) || {}).schema === 2) localStorage.setItem(BACKUP2_KEY, raw); } catch (e) {}
+state = migrateState(state);
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 function addStars(n) {
   state.stars = Math.max(0, state.stars + n); save();
@@ -992,6 +1070,9 @@ function nameTraceItem() {
 nameTraceItem();
 const traceTotal = () => Object.values(TRACE_SETS).reduce((n, s) => n + s.items.length, 0);
 let traceSet = "ar", traceIndex = 0, pad = null, demo = null;
+// Lot 2: ein Buchstabe, der erst nach einem Fehler geklappt hat, kommt in dieser Sitzung nach 2 anderen noch einmal
+let traceRetry = [], traceDone = 0;
+function traceKeyPos(key) { const set = key.split(":")[0], S = TRACE_SETS[set]; const i = S ? S.items.findIndex(x => x.key === key) : -1; return i < 0 ? null : [set, i]; }
 const curItem = () => TRACE_SETS[traceSet].items[traceIndex];
 function goTrace(set, i) { traceSet = set; traceIndex = i; renderTraceChips(); showTab("spuren"); drawGuide(); }
 function renderTraceChips() {
@@ -1035,7 +1116,7 @@ async function drawGuide() {
   if (!pad) return;
   stopDemo();
   const item = curItem(), { px, g, k } = pad, S = TRACE_SETS[traceSet];
-  pad.done = false; $("praise").textContent = ""; $("meter").style.width = "0%";
+  pad.done = false; pad.credited = false; pad.hadError = false; $("praise").textContent = ""; $("meter").style.width = "0%";
   k.clearRect(0, 0, px, px);
   g.clearRect(0, 0, px, px);
   // Linien wie im Schulheft
@@ -1133,13 +1214,25 @@ function checkTrace() {
   $("meter").style.width = Math.min(100, Math.round(cover / need * 100)) + "%";
   if (cover >= need && outside < 0.3) {
     pad.done = true;
+    if (pad.credited) return;
+    pad.credited = true;
+    const key = curItem().key;
+    if (!state.traced.includes(key)) state.traced.push(key);
+    const day = localDay(), sid = "trace:" + key;
+    const r = recordTrace(state.traceLog, key, day, isDue(state.skills[sid], day));
+    recordSkill(state.skills, sid, pad.hadError ? "help" : "ok", day);
+    traceDone++;
+    traceRetry = traceRetry.filter(x => x.key !== key);
+    if (pad.hadError) traceRetry.push({ key, at: traceDone + 2 });
     $("praise").style.color = "var(--good)";
-    $("praise").textContent = withName(["Super gemacht! 🎉", "Toll! ⭐", "Mā schāʾ Allāh! 🌟", "Wunderbar! 🎈"][Math.floor(Math.random() * 4)]);
+    const base = pad.hadError ? "Toll korrigiert! 💪" : r.kind === "review" ? "Gut wiederholt! 🔁" : ["Super gemacht! 🎉", "Toll! ⭐", "Mā schāʾ Allāh! 🌟", "Wunderbar! 🎈"][Math.floor(Math.random() * 4)];
+    $("praise").textContent = withName(base) + (r.stars ? ` +${r.stars} ⭐` : " Probier jetzt einen anderen Buchstaben!");
     dayAdd("traces");
     yay(); confetti(); curItem().say();
-    if (!state.traced.includes(curItem().key)) { state.traced.push(curItem().key); addStars(2); }
+    if (r.stars) addStars(r.stars); else save();
     renderTraceChips();
   } else if (outside >= 0.3 && ink > 200) {
+    pad.hadError = true;
     $("praise").style.color = "var(--tang)";
     $("praise").textContent = "Bleib auf der Spur 🙂";
   }
@@ -1149,9 +1242,17 @@ inkCv.addEventListener("pointerdown", e => { if (!pad) return; e.preventDefault(
 inkCv.addEventListener("pointermove", e => { if (!pad || !pad.drawing) return; const p = padPoint(e); inkLine(pad.last, p); pad.last = p; });
 ["pointerup", "pointercancel"].forEach(ev => inkCv.addEventListener(ev, () => { if (pad && pad.drawing) { pad.drawing = false; checkTrace(); } }));
 $("traceClear").onclick = () => drawGuide();
-$("traceNext").onclick = () => { traceIndex = (traceIndex + 1) % TRACE_SETS[traceSet].items.length; renderTraceChips(); drawGuide(); };
+$("traceNext").onclick = () => {
+  const k = traceRetry.findIndex(x => x.at <= traceDone && x.key !== curItem().key);
+  const pos = k >= 0 && traceKeyPos(traceRetry.splice(k, 1)[0].key);
+  if (pos) [traceSet, traceIndex] = pos;
+  else traceIndex = (traceIndex + 1) % TRACE_SETS[traceSet].items.length;
+  renderTraceChips();
+  const shown = drawGuide();
+  if (pos) shown.then(() => { $("praise").style.color = "var(--grape)"; $("praise").textContent = "Noch einmal: " + curItem().label + " 💪"; });
+};
 $("traceSay").onclick = () => curItem().say();
-$("traceShow").onclick = () => { pad && pad.k.clearRect(0, 0, pad.px, pad.px); pad && (pad.done = false); $("meter").style.width = "0%"; $("praise").textContent = ""; playDemo(); };
+$("traceShow").onclick = () => { pad && pad.k.clearRect(0, 0, pad.px, pad.px); pad && (pad.done = false, pad.credited = false, pad.hadError = false); $("meter").style.width = "0%"; $("praise").textContent = ""; playDemo(); };
 addEventListener("resize", () => { if (!$("p-spuren").hidden) { pad = null; setupPad(); } });
 
 // ---------- Deutsch: ABC ----------
@@ -1230,11 +1331,18 @@ function renderVocab() {
 
 // ---------- Spiele ----------
 let quiz = null;
-function startQuiz(kind) {
+function startQuiz(kind, first) {
   $("gLetters").setAttribute("aria-pressed", kind === "letters");
   $("gWords").setAttribute("aria-pressed", kind === "words");
   let q;
-  if (kind === "letters") {
+  if (kind === "review") {
+    // Meine Wiederholungen: nur die heute fälligen Quiz-Buchstaben
+    const d = localDay(), ids = todayReviews().filter(id => id.startsWith("quiz:ar:") && (id === first || state.skills[id].last !== d));
+    if (first && ids.includes(first)) ids.unshift(...ids.splice(ids.indexOf(first), 1));
+    if (!ids.length) return startQuiz("letters");
+    q = ids.map((id, k) => { const ans = +id.slice(8); return { ans, type: k % 2 ? "find" : "name",
+      opts: shuffle([ans, ...shuffle([...LETTERS.keys()].filter(x => x !== ans)).slice(0, 3)]) }; });
+  } else if (kind === "letters") {
     // Nur bekannte Buchstaben abfragen; schwierige kommen öfter dran (verteilte Wiederholung)
     const pool = state.seen.length >= 6 ? state.seen.slice() : [0, 1, 2, 3, 4, 5];
     const weight = i => { const [r, w] = state.lstats[i] || [0, 0]; return Math.max(0.4, 1 + w * 1.5 - r * 0.3); };
@@ -1261,13 +1369,14 @@ function renderQuiz() {
   const dots = quiz.q.map((_, k) => `<i class="${k < quiz.res.length ? (quiz.res[k] ? "ok" : "ko") : k === quiz.at ? "now" : ""}"></i>`).join("");
   if (quiz.at >= quiz.q.length) {
     const good = quiz.res.filter(Boolean).length;
-    const msg = good === 10 ? withName("Alles richtig! Bravo!") : good >= 7 ? "Sehr gut! Weiter so!" : "Gut gemacht! Noch einmal?";
+    const N = quiz.q.length, rev = quiz.kind === "review";
+    const msg = rev ? withName("Wiederholung geschafft! 🔁") : good === N ? withName("Alles richtig! Bravo!") : good >= 0.7 * N ? "Sehr gut! Weiter so!" : "Gut gemacht! Noch einmal?";
     box.innerHTML = `<div class="qtop"><span>Fertig!</span><div class="dots">${dots}</div></div>
-      <div class="result"><div class="score">${good} / 10</div><p style="margin:0;font-weight:800;font-size:1.3rem">${msg}</p>
+      <div class="result"><div class="score">${good} / ${N}</div><p style="margin:0;font-weight:800;font-size:1.3rem">${msg}</p>
       <p lang="ar" style="margin:0;font-size:1.6rem;font-weight:800;color:var(--grape)">مَا شَاءَ ٱللَّه</p></div>
-      <button class="big-btn" id="again">Nochmal spielen</button>`;
-    $("again").onclick = () => startQuiz(quiz.kind);
-    if (good >= 7) { confetti(150); yay(); }
+      <button class="big-btn" id="again">${rev ? "Zurück nach Hause 🏠" : "Nochmal spielen"}</button>`;
+    $("again").onclick = () => rev ? showTab("home") : startQuiz(quiz.kind);
+    if (good >= 0.7 * N) { confetti(150); yay(); }
     return;
   }
   const Q = quiz.q[quiz.at];
@@ -1287,8 +1396,8 @@ function renderQuiz() {
       : `<button data-i="${i}" lang="ar" aria-label="${LETTERS[i][2]}">${LETTERS[i][0]}</button>`).join("");
     if (Q.type === "find") cls = " glyphs";
   }
-  box.innerHTML = `<div class="qtop"><span>Frage ${quiz.at + 1} von 10</span><div class="dots">${dots}</div></div>
-    <div class="qprompt">${prompt}</div>
+  box.innerHTML = `<div class="qtop"><span>Frage ${quiz.at + 1} von ${quiz.q.length}</span><div class="dots">${dots}</div></div>
+    <div class="qprompt">${Q.retry ? `<p class="note" style="margin:0">Noch einmal 💪</p>` : ""}${prompt}</div>
     <div class="options${cls}" id="opts">${opts}</div>
     <p class="feedback" id="fb" aria-live="polite"></p>`;
   const sayIt = () => speak(Q.type === "word" ? Q.T.items[Q.ans][0] : LETTERS[Q.ans][1]);
@@ -1305,8 +1414,11 @@ function answer(btn) {
   else { btn.classList.add("ko"); fb.textContent = `Fast! Richtig ist: ${right}`; oops(); bump(btn, "wiggle"); }
   if (Q.type !== "word") {
     speak(LETTERS[Q.ans][1]);
-    const s = state.lstats[Q.ans] || [0, 0]; s[ok ? 0 : 1]++; state.lstats[Q.ans] = s; save();
+    const s = state.lstats[Q.ans] || [0, 0]; s[ok ? 0 : 1]++; state.lstats[Q.ans] = s;
+    recordSkill(state.skills, "quiz:ar:" + Q.ans, ok ? (Q.retry ? "help" : "ok") : "err", localDay()); save();
   }
+  // Lot 2: eine falsche Antwort kommt 2 Fragen später noch einmal (einmal pro Frage)
+  if (!ok && !Q.retry) quiz.q.splice(Math.min(quiz.at + 3, quiz.q.length), 0, { ...Q, retry: true, opts: shuffle(Q.opts) });
   quiz.res.push(ok);
   if (quiz.res.length === quiz.q.length) dayAdd("quiz");
   setTimeout(() => { quiz.at++; renderQuiz(); }, ok ? 1300 : 2200);
@@ -1451,7 +1563,7 @@ function dayAdd(k) {
   const tasks = missionTasks();
   if (!D.done && tasks.every(x => D[x.k] >= x.need)) {
     D.done = true; state.learnDays++; save();
-    setTimeout(() => { confetti(200); yay(); addStars(3); hudhud(withName("Mission geschafft! +3 Sterne 🏆")); }, 900);
+    setTimeout(() => { confetti(200); yay(); addStars(5); hudhud(withName("Mission geschafft! +5 Sterne 🏆")); }, 900);
   }
   save(); renderMission();
 }
@@ -1462,6 +1574,34 @@ function renderMission() {
       return `<button class="task${ok ? " done" : ""}" data-go="${x.go}"><span class="box2">${ok ? "✓" : ""}</span><span>${x.txt}${x.need > 1 && !ok ? `<small>${D[x.k] || 0} von ${x.need}</small>` : ""}</span></button>`; }).join("")}</div>
     ${D.done ? `<p class="note" style="margin:0">Mission geschafft! Jetzt darfst du auf den Spielplatz oder eine Pause machen.</p>` : ""}`;
   $("mission").querySelectorAll(".task").forEach(b => b.onclick = () => showTab(b.dataset.go));
+  renderReviews();
+}
+// ---------- Meine Wiederholungen (Lot 2) ----------
+function reviewLabel(id) {
+  if (id.startsWith("quiz:ar:")) { const L = LETTERS[+id.slice(8)]; return L && { t: L[0], ar: true, icon: "🧠", aria: L[2] }; }
+  const pos = id.startsWith("trace:") && traceKeyPos(id.slice(6));
+  if (!pos) return null;
+  const it = TRACE_SETS[pos[0]].items[pos[1]];
+  return { t: it.t, ar: pos[0] === "ar", icon: "✏️", aria: it.label };
+}
+function todayReviews() {
+  const d = localDay();
+  if (!state.revDay || state.revDay.d !== d) { state.revDay = { d, ids: pickReviews(state.skills, d) }; save(); }
+  return state.revDay.ids.filter(id => state.skills[id] && reviewLabel(id));
+}
+function renderReviews() {
+  const box = $("reviews"), ids = todayReviews(), d = localDay();
+  box.hidden = !ids.length;
+  if (!ids.length) { box.innerHTML = ""; return; }
+  const done = ids.filter(id => state.skills[id].last === d).length;
+  box.innerHTML = `<div class="mission-head"><b>🔁 Meine Wiederholungen</b><span>${done === ids.length ? "Alles wiederholt! 🌟" : `${done} von ${ids.length} geschafft`}</span></div>
+    <div class="rvs">${ids.map(id => { const L = reviewLabel(id), ok = state.skills[id].last === d;
+      return `<button class="rv${ok ? " done" : ""}" data-id="${id}" aria-label="${L.aria}"><span${L.ar ? ' lang="ar"' : ""}>${L.t}</span><small>${ok ? "✓" : L.icon}</small></button>`; }).join("")}</div>`;
+  box.querySelectorAll(".rv").forEach(b => b.onclick = () => openReview(b.dataset.id));
+}
+function openReview(id) {
+  if (id.startsWith("trace:")) { const pos = traceKeyPos(id.slice(6)); if (pos) goTrace(pos[0], pos[1]); return; }
+  startQuiz("review", id); showTab("spiele");
 }
 
 // Buchstaben, die sich ähnlich sehen: als Ablenker trainieren sie genaues Hinschauen
@@ -1580,6 +1720,34 @@ function startMemory() {
 }
 
 // Hudhud-Rennen: drei Gleise, Zügen ausweichen, über Hürden springen, den richtigen Buchstaben sammeln
+// ---------- Hudhud-Rennen: Züge und Brücken planen (Lot 1, 11.12.2026) ----------
+// Regel: Es gibt immer einen Weg. Ein Zug in der Mitte steht allein; zwei Züge gleichzeitig nur auf den äußeren Gleisen,
+// dann bleibt die Mitte frei und ist von beiden Seiten direkt erreichbar. Positionen sind absolut (gelaufene Strecke).
+const RUN_TUNE = { wagon: 1.8, gap: 3, bridgeMin: 6, bridgeMax: 10 };
+const newRunPlan = () => ({ lanes: [], until: -1e9, busy: { "-1": -1e9, "0": -1e9, "1": -1e9 } });
+function planTrainLane(plan, start, len, cands) {
+  const overlap = start - RUN_TUNE.gap <= plan.until;
+  const ok = cands.filter(l => plan.busy[l] < start - RUN_TUNE.gap && (!overlap || (l !== 0 && !plan.lanes.includes(0))));
+  if (!ok.length) return null;
+  const lane = ok[0];
+  if (!overlap) { plan.lanes = [lane]; plan.until = start + len; }
+  else { if (!plan.lanes.includes(lane)) plan.lanes.push(lane); plan.until = Math.max(plan.until, start + len); }
+  plan.busy[lane] = start + len;
+  return lane;
+}
+// Brücken sind kein Hindernis (man kann unten durchlaufen); auf ihrem Gleis fährt dann kein Zug
+function planBridgeLane(plan, start, len, cands) {
+  const ok = cands.filter(l => plan.busy[l] < start - RUN_TUNE.gap);
+  if (!ok.length) return null;
+  plan.busy[ok[0]] = start + len;
+  return ok[0];
+}
+// Wagen pro Zug: am Anfang 2, später bis 4 (mit Rampe 3 bis 5)
+function wagonCount(elapsed, ramp, rnd = Math.random()) {
+  const max = elapsed < 15 ? 2 : elapsed < 35 ? 3 : 4;
+  return (ramp ? 1 : 0) + 2 + Math.floor(rnd * (max - 1));
+}
+
 function startRunner() {
   stopGame();
   const target = state.seen.length >= 4 ? state.seen[Math.floor(Math.random() * state.seen.length)] : Math.floor(Math.random() * 28);
@@ -1589,7 +1757,7 @@ function startRunner() {
       <div class="timebar"><i id="rBar"></i></div>
       <div class="hud"><span id="rHearts">❤️❤️❤️</span><span class="coin-pill"><b lang="ar">${T[0]}</b><span id="rScore">0</span></span><button class="mute" id="rMute" aria-label="Musik an oder aus">${state.music ? "🎵" : "🔇"}</button></div>
       <div class="goal">Sammle <b lang="ar">${T[0]}</b> ${T[2]}</div></div>
-    <p class="run-help"><span>👈 👉 Wischen oder links/rechts tippen: Gleis wechseln</span><span>👆 Nach oben wischen oder Mitte tippen: springen</span><span>⭐ Stern = Schutzschild</span><span>🪙 Über Hürden springen: Münzen in der Luft!</span><span>🟧 Über die orange Rampe aufs Zugdach laufen</span><span>🦅 Lass dich nicht vom Adler erwischen!</span></p>
+    <p class="run-help"><span>👈 👉 Wischen oder links/rechts tippen: Gleis wechseln</span><span>👆 Nach oben wischen oder Mitte tippen: springen</span><span>⭐ Stern = Schutzschild</span><span>🪙 Über Hürden springen: Münzen in der Luft!</span><span>🟧 Über die orange Rampe aufs Zugdach oder auf die Brücke laufen</span><span>🦅 Lass dich nicht vom Adler erwischen!</span></p>
     <div class="row"><button class="say" id="rSay">${SPEAK} ${T[2]} anhören</button></div>`;
   $("rSay").onclick = () => speak(T[1]); speak(T[1]);
   const box = $("run"), cv = $("runCv"), ctx = cv.getContext("2d");
@@ -1602,7 +1770,8 @@ function startRunner() {
   const TRAINS = [["#1f7fe0", "#ffd23d"], ["#e5484d", "#ffffff"], ["#2fbf68", "#ffd23d"], ["#8b5cf6", "#ff8a2b"], ["#ff8a2b", "#ffffff"]];
   const R = { lane: 0, x: 0, y: 0, vy: 0, hearts: 3, score: 0, time: 60, speed: 5.5, dist: 0, next: 4, inv: 0, shield: 0, squash: 0, dustT: 0,
     intro: 4.6, chase: 1, ground: 0, count: 3.6, gulls: Array.from({ length: 3 }, () => ({ x: Math.random(), y: 0.1 + Math.random() * 0.12, v: 0.03 + Math.random() * 0.03, ph: Math.random() * 6 })), objs: [], deco: [], fx: [], texts: [], running: true, last: performance.now(), shake: 0, clock: 0,
-    clouds: Array.from({ length: 5 }, (_, i) => ({ x: Math.random(), y: 0.08 + Math.random() * 0.17, s: 0.6 + Math.random() * 0.7, v: 0.004 + Math.random() * 0.006 })) };
+    clouds: Array.from({ length: 5 }, (_, i) => ({ x: Math.random(), y: 0.08 + Math.random() * 0.17, s: 0.6 + Math.random() * 0.7, v: 0.004 + Math.random() * 0.006 })),
+    plan: newRunPlan() };
   const PD = 0.8, FAR = 24, ROOF = 1.82;
   const proj = d => 1 / (1 + Math.max(-0.6, d) * 0.3);
   const horizon = () => Ht * 0.34;
@@ -1631,41 +1800,72 @@ function startRunner() {
   $("rMute").onclick = e => { e.stopPropagation(); state.music = !state.music; save(); $("rMute").textContent = state.music ? "🎵" : "🔇"; };
 
   // ---- Welt ----
-  function spawnRow() {
-    const d = FAR, r = Math.random(), lanes = shuffle([-1, 0, 1]);
+  function spawnRow(d = FAR) {
+    const r = Math.random(), lanes = shuffle([-1, 0, 1]);
     const letter = (lane, dd = d, h = 0, pGood = 0.55) => R.objs.push({ kind: "letter", lane, d: dd, h, ch: Math.random() < pGood ? target : wrongFor(target), ph: Math.random() * 6 });
+    const elapsed = 60 - R.time, abs = R.dist + d;
+    const train = (cands, allowRamp = true) => {
+      const ramp = allowRamp && Math.random() < 0.6, wagons = wagonCount(elapsed, ramp), len = wagons * RUN_TUNE.wagon;
+      const lane = planTrainLane(R.plan, abs, len, cands);
+      if (lane === null) return null;
+      R.objs.push({ kind: "train", lane, d, len, wagons, c: TRAINS[Math.floor(Math.random() * TRAINS.length)] });
+      // Manche Züge haben eine Rampe: hochlaufen und über die ganze Länge auf dem Dach Münzen sammeln
+      if (ramp) { R.objs.push({ kind: "ramp", lane, d, len: 1.8 }); for (let k = 0.7; k < len - 0.3; k += 0.9) letter(lane, d + k, ROOF + 0.1, 0.75); }
+      return lane;
+    };
     if (r < 0.34) {
-      const tr = { kind: "train", lane: lanes[0], d, len: 2.4, c: TRAINS[Math.floor(Math.random() * TRAINS.length)] };
-      // Wie bei Subway Surfers: manche Züge haben eine Rampe, über die man aufs Dach läuft
-      if (Math.random() < 0.6) {
-        tr.len = 3.6; R.objs.push({ kind: "ramp", lane: lanes[0], d, len: 1.8 });
-        [0.7, 1.6, 2.5].forEach(k => letter(lanes[0], d + k, ROOF + 0.1, 0.75));
+      const lane = train(lanes);
+      if (lane === null) { letter(lanes[0]); letter(lanes[0], d + 1.6); letter(lanes[0], d + 3.2); }
+      else {
+        // Später im Spiel manchmal zwei Züge nebeneinander, immer links und rechts: die Mitte bleibt frei
+        const second = elapsed > 20 && lane !== 0 && Math.random() < 0.35 ? train([-lane], false) : null;
+        [-1, 0, 1].filter(l => l !== lane && l !== second).forEach((l, i) => { if (i === 0 || Math.random() < 0.5) letter(l); });
       }
-      R.objs.push(tr); letter(lanes[1]); if (Math.random() < 0.5) letter(lanes[2]);
     }
-    else if (r < 0.55) {
+    else if (r < 0.45) {
+      // Brücke in Fahrtrichtung: über die Rampe hinauf, oben ein langer Weg voller Münzen
+      const len = RUN_TUNE.bridgeMin + Math.random() * (RUN_TUNE.bridgeMax - RUN_TUNE.bridgeMin);
+      const lane = planBridgeLane(R.plan, abs, len, lanes);
+      if (lane === null) { letter(lanes[0]); letter(lanes[1]); }
+      else {
+        R.objs.push({ kind: "ramp", lane, d, len: 1.8 }, { kind: "bridge", lane, d, len });
+        for (let k = 0.7; k < len - 0.3; k += 0.9) letter(lane, d + k, ROOF + 0.1, 0.8);
+        letter(lanes.find(l => l !== lane));
+      }
+    }
+    else if (r < 0.62) {
       R.objs.push({ kind: "hurdle", lane: lanes[0], d });
       // Bogen aus Münzen über der Hürde: wer springt, sammelt sie ein
       letter(lanes[0], d - 0.9, 0.55, 0.75); letter(lanes[0], d, 1.0, 0.75); letter(lanes[0], d + 0.9, 0.55, 0.75);
       if (Math.random() < 0.3) R.objs.push({ kind: "hurdle", lane: lanes[1], d }); else letter(lanes[1]);
     }
-    else if (r < 0.6 && R.shield <= 0) { R.objs.push({ kind: "star", lane: lanes[0], d }); letter(lanes[1]); }
+    else if (r < 0.67 && R.shield <= 0) { R.objs.push({ kind: "star", lane: lanes[0], d }); letter(lanes[1]); }
     else { letter(lanes[0]); letter(lanes[0], d + 1.6); letter(lanes[0], d + 3.2); if (Math.random() < 0.5) letter(lanes[1]); }
     for (let k = 0; k < 2; k++) if (Math.random() < 0.8) R.deco.push({ side: k ? 1 : -1, d: d + Math.random() * 3, kind: ["palm", "palm", "house", "cactus", "flower"][Math.floor(Math.random() * 5)] });
   }
   function move(dir) { const n = Math.max(-1, Math.min(1, R.lane + dir)); if (n !== R.lane) { R.lane = n; tone([520]); } }
   function jump() { if (R.y <= R.ground + 0.01 && R.count <= 0 && R.intro <= 0) { R.vy = 6.0; tone([620, 820]); } }
-  let sx0 = 0, sy0 = 0;
-  box.onpointerdown = e => { if (e.target.closest(".mute")) return; e.preventDefault(); sx0 = e.clientX; sy0 = e.clientY; };
+  let sx0 = 0, sy0 = 0, swiped = false, down = false;
+  const SWIPE = 24;
+  box.onpointerdown = e => { if (e.target.closest(".mute")) return; e.preventDefault(); sx0 = e.clientX; sy0 = e.clientY; swiped = false; down = true; };
+  // Wischen wirkt schon während der Bewegung (schneller als beim Loslassen)
+  box.onpointermove = e => {
+    if (!down || swiped || R.intro > 0 || R.count > 0) return;
+    const dx = e.clientX - sx0, dy = e.clientY - sy0;
+    if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) { swiped = true; move(dx > 0 ? 1 : -1); }
+    else if (dy < -SWIPE && -dy > Math.abs(dx)) { swiped = true; jump(); }
+  };
   box.onpointerup = e => {
     if (e.target.closest(".mute")) return;
+    down = false;
     if (R.intro > 0) { R.intro = 0; return; }
-    if (R.count > 0) return;
+    if (R.count > 0 || swiped) return;
     const dx = e.clientX - sx0, dy = e.clientY - sy0, r = box.getBoundingClientRect();
-    if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 1 : -1);
-    else if (dy < -30) jump();
+    if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 1 : -1);
+    else if (dy < -SWIPE) jump();
     else { const fx = (e.clientX - r.left) / r.width; fx < 0.33 ? move(-1) : fx > 0.67 ? move(1) : jump(); }
   };
+  box.onpointercancel = () => { down = false; };
   const onKey = e => {
     if (e.key === "ArrowLeft") move(-1); else if (e.key === "ArrowRight") move(1);
     else if (e.key === "ArrowUp" || e.key === " ") jump(); else return;
@@ -1831,13 +2031,24 @@ function startRunner() {
     // sichtbare Seite
     const side = o.lane < 0 ? 1 : o.lane > 0 ? -1 : 0;
     if (side) {
-      const xs0 = x0 + side * w0 / 2, xs1 = x1 + side * w1 / 2;
-      poly([[xs0, y0], [xs0, y0 - h0], [xs1, y1 - h1], [xs1, y1]], body);
-      poly([[xs0, y0 - h0 * 0.42], [xs0, y0 - h0 * 0.5], [xs1, y1 - h1 * 0.5], [xs1, y1 - h1 * 0.42]], stripe);
-      for (let k = 1; k <= 3; k++) { const f = k / 4, xa = xs0 + (xs1 - xs0) * f, ya = y0 + (y1 - y0) * f, ha = h0 + (h1 - h0) * f, f2 = f + 0.12, xb = xs0 + (xs1 - xs0) * f2, yb = y0 + (y1 - y0) * f2, hb = h0 + (h1 - h0) * f2;
-        poly([[xa, ya - ha * 0.62], [xa, ya - ha * 0.85], [xb, yb - hb * 0.85], [xb, yb - hb * 0.62]], "#cfefff"); }
-      ctx.fillStyle = "rgba(0,0,0,.12)"; poly([[xs0, y0], [xs0, y0 - h0], [xs1, y1 - h1], [xs1, y1]], "rgba(0,0,0,.12)");
+      // Seite Wagen für Wagen: Fenster, Streifen und eine dunkle Kupplung dazwischen
+      const n = o.wagons || 1, WL = o.len / n;
+      const at = (d, f) => [sx(o.lane, d) + side * LW() * 0.42 * proj(d), sy(d) - LW() * proj(d) * f];
+      for (let i = n - 1; i >= 0; i--) {
+        const a = Math.max(d0, o.d + i * WL), b = o.d + (i + 1) * WL - (i < n - 1 ? 0.12 : 0);
+        if (b <= a) continue;
+        poly([at(a, 0), at(a, 1), at(b, 1), at(b, 0)], body);
+        poly([at(a, 0.42), at(a, 0.5), at(b, 0.5), at(b, 0.42)], stripe);
+        for (const f of [0.2, 0.6]) { const wa = o.d + i * WL + WL * f, wb = wa + WL * 0.25;
+          if (wa >= d0 && wb <= b) poly([at(wa, 0.62), at(wa, 0.85), at(wb, 0.85), at(wb, 0.62)], "#cfefff"); }
+        poly([at(a, 0), at(a, 1), at(b, 1), at(b, 0)], "rgba(0,0,0,.12)");
+        if (i < n - 1 && b >= d0) poly([at(b, 0.15), at(b, 0.3), at(b + 0.12, 0.3), at(b + 0.12, 0.15)], "#2b3550");
+      }
     }
+    // Dachkanten zwischen den Wagen
+    for (let i = 1; i < (o.wagons || 1); i++) { const dc = o.d + i * o.len / o.wagons; if (dc <= d0) continue;
+      const wc = LW() * 0.84 * proj(dc), hc = LW() * proj(dc), xc = sx(o.lane, dc), yc = sy(dc);
+      ctx.strokeStyle = "#9aa7b6"; ctx.lineWidth = Math.max(1, wc * 0.03); ctx.beginPath(); ctx.moveTo(xc - wc / 2, yc - hc); ctx.lineTo(xc + wc / 2, yc - hc); ctx.stroke(); }
     // Front mit Gesicht
     ctx.fillStyle = body; rr(x0 - w0 / 2, y0 - h0, w0, h0, w0 * 0.14); ctx.fill();
     ctx.fillStyle = stripe; ctx.fillRect(x0 - w0 / 2, y0 - h0 * 0.42, w0, h0 * 0.08);
@@ -1975,6 +2186,25 @@ function startRunner() {
     }
     ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(...p(l - w, near, hn)); ctx.lineTo(...p(l - w, far, hf)); ctx.moveTo(...p(l + w, near, hn)); ctx.lineTo(...p(l + w, far, hf)); ctx.stroke();
   }
+  // Brücke: Holzweg auf Pfeilern, so hoch wie ein Zugdach, mit Geländer
+  function drawBridge(o) {
+    const near = Math.max(-0.5, o.d), far = o.d + o.len;
+    if (far < -0.5) return;
+    const l = o.lane, w = 0.46, H = ROOF, th = 0.22;
+    const p = (lane, d, h) => [sx(lane, d), sy(d) - upPx(h, d)];
+    // Pfeiler (von hinten nach vorne)
+    for (let k = Math.ceil((far - o.d) / 1.5); k >= 0; k--) { const d = o.d + k * 1.5; if (d < near || d > far) continue;
+      for (const s of [-1, 1]) { const a = p(l + s * w * 0.8, d, 0), b = p(l + s * w * 0.8, d, H - th), pw = LW() * proj(d) * 0.05;
+        ctx.fillStyle = "#8a6a4a"; ctx.fillRect(a[0] - pw / 2, b[1], pw, a[1] - b[1]); } }
+    const side = l < 0 ? 1 : l > 0 ? -1 : 0;
+    poly([p(l - w, near, H - th), p(l + w, near, H - th), p(l + w, near, H), p(l - w, near, H)], "#a0724a");
+    if (side) poly([p(l + side * w, near, H - th), p(l + side * w, far, H - th), p(l + side * w, far, H), p(l + side * w, near, H)], "#a0724a");
+    poly([p(l - w, near, H), p(l + w, near, H), p(l + w, far, H), p(l - w, far, H)], "#d9a066");
+    ctx.strokeStyle = "#b57d45"; ctx.lineWidth = 2 * dpr;
+    for (let d = Math.ceil(near * 2) / 2; d < far; d += 0.5) { ctx.beginPath(); ctx.moveTo(...p(l - w, d, H)); ctx.lineTo(...p(l + w, d, H)); ctx.stroke(); }
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.5 * dpr;
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(...p(l + s * w, near, H + 0.35)); ctx.lineTo(...p(l + s * w, far, H + 0.35)); ctx.stroke(); }
+  }
   function drawBird() {
     const s = LW() * proj(PD) * 1.0, [x, yb] = birdPos(), ground = sy(PD) - upPx(R.ground, PD);
     ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.beginPath(); ctx.ellipse(x, ground - s * 0.02, s * 0.3 / (1 + (R.y - R.ground) * 0.4), s * 0.07 / (1 + (R.y - R.ground) * 0.4), 0, 0, 7); ctx.fill();
@@ -2044,13 +2274,14 @@ function startRunner() {
       R.objs.forEach(o => {
         if (Math.abs(o.lane - R.x) >= 0.45) return;
         if (o.kind === "ramp") { const rs = o.d - o.len; if (PD >= rs && PD <= o.d) ground = Math.max(ground, ROOF * (PD - rs) / o.len); }
-        if (o.kind === "train" && PD >= o.d - 0.05 && PD <= o.d + o.len && R.y >= ROOF - 0.4) ground = Math.max(ground, ROOF);
+        if ((o.kind === "train" || o.kind === "bridge") && PD >= o.d - 0.05 && PD <= o.d + o.len && R.y >= ROOF - 0.4) ground = Math.max(ground, ROOF);
       });
       R.ground = ground;
       R.vy -= 16 * dt; R.y += R.vy * dt;
       if (R.y <= ground) { R.y = ground; R.vy = Math.max(0, R.vy); }
       if (was > wasGround + 0.05 && R.y <= ground + 0.001) { R.squash = 1; const [bx, by] = birdPos(); burst(bx, by, ["#f3d3a0", "#e9c08a"], 8, 0.6); }
-      if (ground >= ROOF && wasGround < ROOF) say("Aufs Dach! 🚂", ...birdPos().map((v, i) => i ? v - 90 * dpr : v), "#ff8a2b");
+      if (ground >= ROOF && wasGround < ROOF) { const onBridge = R.objs.some(o => o.kind === "bridge" && Math.abs(o.lane - R.x) < 0.45 && PD >= o.d - 0.05 && PD <= o.d + o.len);
+        say(onBridge ? "Über die Brücke! 🌉" : "Aufs Dach! 🚂", ...birdPos().map((v, i) => i ? v - 90 * dpr : v), "#ff8a2b"); }
       R.chase = Math.max(0, R.chase - dt * 0.28);
       R.squash = Math.max(0, R.squash - dt * 5);
       R.inv = Math.max(0, R.inv - dt); R.shake = Math.max(0, R.shake - dt); R.shield = Math.max(0, R.shield - dt);
@@ -2059,7 +2290,7 @@ function startRunner() {
       R.objs.forEach(o => {
         if (!R.running) return;
         o.d -= step;
-        if (o.kind === "ramp") return;
+        if (o.kind === "ramp" || o.kind === "bridge") return;
         const span = o.kind === "train" ? o.len : 0.25;
         if (o.d < PD + 0.3 && o.d + span > PD - 0.3 && Math.abs(o.lane - R.x) < 0.45 && !o.done && (o.kind !== "letter" || Math.abs(R.y - (o.h || 0)) < 0.6)) {
           const [bx, by] = birdPos();
@@ -2078,7 +2309,7 @@ function startRunner() {
         }
       });
       if (!R.running) return;
-      R.objs = R.objs.filter(o => (o.kind === "ramp" ? o.d : o.d + (o.len || 0)) > -1 && !(o.taken && o.kind !== "train" && o.kind !== "ramp"));
+      R.objs = R.objs.filter(o => (o.kind === "ramp" ? o.d : o.d + (o.len || 0)) > -1 && !(o.taken && o.kind !== "train" && o.kind !== "ramp" && o.kind !== "bridge"));
       R.deco.forEach(o => o.d -= step); R.deco = R.deco.filter(o => o.d > -1);
       $("rBar").style.width = Math.max(0, R.time / 60 * 100) + "%";
       if (R.time <= 0) return end();
@@ -2088,8 +2319,8 @@ function startRunner() {
     drawScene(dt);
     box.classList.toggle("intro", R.intro > 0);
     if (R.intro > 0) { drawIntro(); ctx.restore(); game.raf = requestAnimationFrame(frame); return; }
-    const draw = { train: drawTrain, hurdle: drawHurdle, letter: drawLetter, star: drawStar, ramp: drawRamp };
-    const key = o => o.kind === "ramp" ? o.d - o.len + 0.001 : o.kind === "train" && R.ground >= ROOF && PD >= o.d - 0.05 && PD <= o.d + o.len && Math.abs(o.lane - R.x) < 0.6 ? PD + 0.01 : o.d;
+    const draw = { train: drawTrain, hurdle: drawHurdle, letter: drawLetter, star: drawStar, ramp: drawRamp, bridge: drawBridge };
+    const key = o => o.kind === "ramp" ? o.d - o.len + 0.001 : (o.kind === "train" || o.kind === "bridge") && R.ground >= ROOF && PD >= o.d - 0.05 && PD <= o.d + o.len && Math.abs(o.lane - R.x) < 0.6 ? PD + 0.01 : o.d;
     const all = R.deco.map(o => ({ d: o.d, f: () => drawDeco(o) })).concat(R.objs.map(o => ({ d: key(o), f: () => draw[o.kind](o) })));
     all.sort((a, b) => b.d - a.d);
     let birdDrawn = false;
@@ -2101,9 +2332,9 @@ function startRunner() {
     if (R.count > -0.4) drawCountdown();
     game.raf = requestAnimationFrame(frame);
   }
-  game = { raf: 0, stop: () => { R.running = false; cancelAnimationFrame(game && game.raf); cleanup(); } };
+  game = { raf: 0, stop: () => { R.running = false; cancelAnimationFrame(game && game.raf); cleanup(); }, test: { R, spawnRow } };
   // Zwei Reihen schon unterwegs, mit genug Abstand zum Start
-  for (const d0 of [13, 20]) { const n = R.objs.length, m = R.deco.length; spawnRow(); R.objs.slice(n).forEach(o => o.d = d0); R.deco.slice(m).forEach(o => o.d = d0); }
+  for (const d0 of [13, 20]) spawnRow(d0);
   game.raf = requestAnimationFrame(frame);
 }
 // Buchstaben-Angeln: ruhiges Hör- und Erkennungsspiel. Erst sieht man den Buchstaben, dann nur noch hören.
@@ -2423,6 +2654,8 @@ function parentHome() {
     <div class="row"><span>${state.name || "—"} ${state.arName ? "· " + state.arName : ""}</span><button class="soft" id="rename">Modifier</button></div>
     <h3>Progrès</h3>
     <p>Arabe : ${state.seen.length}/28 lettres découvertes · Allemand : ${state.seenDe.length}/30 lettres, ${state.seenNum.length}/21 nombres · ${state.traced.length}/${traceTotal()} tracés réussis · ${state.learned.length}/38 sourates apprises · ${state.stickers.length}/24 stickers · ${state.stars} étoiles</p>
+    <p>Révisions : ${todayReviews().length} prévues aujourd'hui · ${Object.values(state.skills).filter(x => x.lvl >= 4).length} lettres bien ancrées (révisées avec succès après 7 jours ou plus)</p>
+    <p class="note">Révision intelligente : une lettre réussie seule revient après 1, 3, 7, 14 puis 30 jours ; une lettre ratée revient plus tard dans la séance et le lendemain. Au plus 5 révisions par jour, même après une longue pause. Tout reste sur cet appareil.</p>
     <h3>Conseils pour un enfant de 6 ans</h3>
     <p class="note">Conseil d'organisation : un jour « arabe » (lettres, Coran), un jour « allemand » (ABC, nombres), avec un seul objectif court par séance.</p>
     <ul>
@@ -2440,6 +2673,8 @@ function parentHome() {
     <div class="row"><button class="soft" id="copyBackup">Copier le code</button></div>
     <textarea id="restoreIn" aria-label="Coller un code de sauvegarde" placeholder="Collez ici un code de sauvegarde"></textarea>
     <div class="row"><button class="soft" id="restore">Restaurer</button><span class="note" id="restoreMsg"></span></div>
+    ${localStorage.getItem(BACKUP_KEY) ? `<p class="note">Une copie des progrès d'avant la mise à jour Hudhud 2.0 est gardée sur cet appareil.</p><div class="row"><button class="soft" id="restoreLot1">Revenir aux progrès d'avant la mise à jour</button></div>` : ""}
+    ${localStorage.getItem(BACKUP2_KEY) ? `<p class="note">Une copie des progrès d'avant l'ajout des révisions (12 décembre 2026) est gardée sur cet appareil.</p><div class="row"><button class="soft" id="restoreLot2">Revenir aux progrès d'avant les révisions</button></div>` : ""}
     <div class="row"><button class="big-btn" id="parentClose">Retour à Hudhud</button></div>
     <details><summary class="note">Tout effacer</summary><p class="note">Efface toutes les étoiles et tous les progrès sur cet appareil.</p><button class="soft" id="wipe" style="border-color:var(--bad);color:var(--bad)">Oui, tout effacer</button></details>`;
   $("limits").querySelectorAll("button").forEach(b => b.onclick = () => { state.limit = +b.dataset.m; save(); parentHome(); });
@@ -2457,10 +2692,19 @@ function parentHome() {
       if (!v.startsWith("HUDHUD1:")) throw 0;
       const s = JSON.parse(decodeURIComponent(escape(atob(v.slice(8)))));
       if (typeof s !== "object" || typeof s.stars !== "number") throw 0;
-      state = { ...state, ...s }; save(); location.reload();
+      const base = { ...state }; ["traceLog", "skills", "schema", "revDay"].forEach(k => delete base[k]);
+      state = migrateState({ ...base, ...s }); save(); location.reload();
     } catch (e) { $("restoreMsg").textContent = "Ce code n'est pas valide. Vérifiez qu'il est copié en entier."; }
   };
-  $("wipe").onclick = () => { state = { stars: 0, seen: [], traced: [], learned: [], stickers: [], usage: {}, limit: state.limit, seenDe: [], seenNum: [], name: state.name, arName: state.arName, day: null, learnDays: 0, lstats: {}, kstep: {}, breakEvery: state.breakEvery }; save(); location.reload(); };
+  if ($("restoreLot1")) $("restoreLot1").onclick = () => {
+    if (!confirm("Revenir aux progrès d'avant la mise à jour ? Les étoiles gagnées depuis seront perdues.")) return;
+    try { state = migrateState(JSON.parse(localStorage.getItem(BACKUP_KEY))); save(); location.reload(); } catch (e) { $("restoreMsg").textContent = "La copie n'a pas pu être lue."; }
+  };
+  if ($("restoreLot2")) $("restoreLot2").onclick = () => {
+    if (!confirm("Revenir aux progrès d'avant les révisions ? Les étoiles gagnées depuis seront perdues.")) return;
+    try { state = migrateState(JSON.parse(localStorage.getItem(BACKUP2_KEY))); save(); location.reload(); } catch (e) { $("restoreMsg").textContent = "La copie n'a pas pu être lue."; }
+  };
+  $("wipe").onclick = () => { state = { stars: 0, seen: [], traced: [], learned: [], stickers: [], usage: {}, limit: state.limit, seenDe: [], seenNum: [], name: state.name, arName: state.arName, day: null, learnDays: 0, lstats: {}, kstep: {}, breakEvery: state.breakEvery, traceLog: {}, skills: {}, schema: 3 }; save(); location.reload(); };
 }
 $("parentBtn").onclick = openParent;
 // Gedrückthalten statt Tippen: ein Kind, das weiter auf den Bildschirm tippt, öffnet so nicht aus Versehen den Elternbereich
