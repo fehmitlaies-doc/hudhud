@@ -6,7 +6,7 @@ Branche `hudhud-2-lot1`. La version en ligne (branche `main`, GitHub Pages) n'es
 
 **Récompenses de l'écriture.** Avant, une lettre déjà tracée ne rapportait plus rien. Maintenant, chaque tracé réussi est récompensé :
 - 3 ⭐ la première fois ;
-- 2 ⭐ quand on revient à une lettre après au moins 3 jours (révision) ;
+- 2 ⭐ quand on revient à une lettre après au moins 3 jours (révision). Remplacé au lot 2 par la révision programmée (1, 3, 7, 14, 30 jours) ;
 - 1 ⭐ quand on la refait le même jour, jusqu'à 3 fois par lettre et par jour ;
 - ensuite, un éloge sans étoile, avec « Probier jetzt einen anderen Buchstaben! ».
 

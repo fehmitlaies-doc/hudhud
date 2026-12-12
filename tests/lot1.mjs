@@ -35,11 +35,11 @@ await page.waitForTimeout(500);
 const rules = await page.evaluate(() => {
   const log = {}, d1 = "2026-12-11", d2 = "2026-12-12", d5 = "2026-12-15";
   const seq = [recordTrace(log, "x", d1), recordTrace(log, "x", d1), recordTrace(log, "x", d1), recordTrace(log, "x", d1), recordTrace(log, "x", d1),
-    recordTrace(log, "x", d2), recordTrace(log, "x", d5)].map(r => r.stars);
-  const migrated = traceReward({ n: 1, last: null }, d1).stars;
+    recordTrace(log, "x", d2), recordTrace(log, "x", d5, true)].map(r => r.stars);
+  const migrated = traceReward({ n: 1, last: null }, d1, true).stars;
   return { seq, migrated };
 });
-check("barème : 1re fois 3, puis 1, 1, 1, puis 0 le même jour, 1 le lendemain, 2 après 4 jours", JSON.stringify(rules.seq) === "[3,1,1,1,0,1,2]", JSON.stringify(rules.seq));
+check("barème : 1re fois 3, puis 1, 1, 1, puis 0 le même jour, 1 le lendemain hors révision, 2 quand la révision est due (lot 2)", JSON.stringify(rules.seq) === "[3,1,1,1,0,1,2]", JSON.stringify(rules.seq));
 check("lettre tracée avant la mise à jour : la prochaine réussite donne 2 (révision)", rules.migrated === 2);
 
 // 2. Migration non destructive
@@ -47,7 +47,7 @@ const mig = await page.evaluate(() => ({ stars: state.stars, traced: state.trace
   backup: JSON.parse(localStorage.getItem("hudhud-v1-vor-lot1") || "null"), shown: $("starCount").textContent }));
 check("étoiles conservées (12)", mig.stars === 12 && mig.shown === "12");
 check("acquis conservés (tracés, sourates)", JSON.stringify(mig.traced) === '["ar:0"]' && JSON.stringify(mig.learned) === "[114]");
-check("journal créé pour la lettre déjà tracée", mig.log["ar:0"] && mig.log["ar:0"].n === 1 && mig.schema === 2);
+check("journal créé pour la lettre déjà tracée", mig.log["ar:0"] && mig.log["ar:0"].n === 1 && mig.schema >= 2);
 check("copie de sauvegarde d'avant la mise à jour", mig.backup && mig.backup.stars === 12 && !mig.backup.schema);
 
 // 3. Écriture réelle sur le tableau (lettre ا, déjà connue)

@@ -2,12 +2,13 @@
 
 Hudhud Family Lab seulement. Un lot à la fois, avec les retours de l'enfant avant le lot suivant. Hudhud Education (recherche à long terme) reste à part.
 
-## Lot 2 — Révision espacée et erreurs (prochain)
+## Lot 2 — Révision espacée et erreurs (fait le 12 déc. 2026, voir `hudhud-2-lot2.md`)
 - Un fiche par lettre et par compétence : tentatives, réussites, erreurs, avec ou sans aide, dernière révision, niveau de maîtrise, prochaine date. Calendrier 1, 3, 7, 14 et 30 jours, adapté à la réussite.
 - Le journal `traceLog` du lot 1 sert de point de départ ; `lstats` (quiz) est repris sans perte.
 - Section « Meine Wiederholungen ». Au plus 5 révisions par jour, même après une absence.
 - Une erreur revient plus tard dans la même séance, puis un autre jour.
 - La « révision programmée » remplace la règle simple des 3 jours du lot 1.
+- Reste à faire : fiches pour les mots, les sons, les nombres et le Coran.
 
 ## Lot 3 — Parcours et expérience
 - Référentiel de compétences : oral, phonologie, lettres, tracé, formes des lettres, harakat, syllabes, décodage, vocabulaire, phrases, histoires.

@@ -357,6 +357,11 @@ button, a, input { touch-action: manipulation }
 .task.done { background: var(--leaf-soft) }
 .task.done .box2 { background: var(--leaf); border-color: var(--leaf); color: #fff }
 .task small { display: block; color: var(--muted); font-weight: 600 }
+.reviews { border-color: var(--sea) }
+.rvs { display: flex; flex-wrap: wrap; gap: 8px }
+.rv { border: 0; border-radius: 16px; background: var(--sea-soft); min-width: 60px; padding: 6px 12px; display: grid; justify-items: center; font-size: 1.6rem; font-weight: 800; line-height: 1.15 }
+.rv small { font-size: .8rem; color: var(--muted) }
+.rv.done { background: var(--leaf-soft) }
 /* Koran Schritt für Schritt */
 .steps { background: var(--sun-soft); border-radius: 20px; padding: 12px 14px; display: grid; gap: 10px }
 .steps h4 { margin: 0; font-size: 1.15rem }
@@ -452,6 +457,7 @@ body.no-scroll { overflow: hidden }
   </header>
   <p class="bubble" id="bubble" aria-live="polite">Salām! Ich bin Hudhud. Sammle Sterne, dann darfst du spielen!</p>
   <section class="mission" id="mission" aria-label="Mission des Tages"></section>
+  <section class="mission reviews" id="reviews" aria-label="Meine Wiederholungen" hidden></section>
 
   <nav class="worlds" role="tablist" aria-label="Welten">
     <button role="tab" id="tab-buchstaben" data-tab="buchstaben" class="c-sun"><span class="pic" aria-hidden="true">🔤</span>Buchstaben<span lang="ar">الحُرُوف</span></button>
@@ -801,33 +807,67 @@ const $ = id => document.getElementById(id);
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 // ---------- Belohnungen fürs Schreiben (Lot 1, 11.12.2026) ----------
-// Erstes Mal: 3 Sterne. Wiederholung nach einer Pause von ein paar Tagen: 2 Sterne.
+// Erstes Mal: 3 Sterne. Fällige Wiederholung (Lot 2: nach 1, 3, 7, 14, 30 Tagen): 2 Sterne.
 // Nochmal am selben Tag: 1 Stern, bis zu 3 Mal pro Buchstabe und Tag (danach Lob ohne Stern, damit er auch andere Buchstaben übt).
 // Ein Fehler kostet nie Sterne. Werte zum Ausprobieren, leicht anzupassen.
-const TRACE_REWARD = { first: 3, review: 2, repeat: 1, reviewAfterDays: 3, repeatsPerDay: 3 };
+const TRACE_REWARD = { first: 3, review: 2, repeat: 1, repeatsPerDay: 3 };
 const localDay = (ms = Date.now()) => new Date(ms - new Date(ms).getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-const dayDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
-function traceReward(entry, day) {
+function traceReward(entry, day, due) {
   if (!entry || !entry.n) return { stars: TRACE_REWARD.first, kind: "first" };
-  if (!entry.last || dayDiff(entry.last, day) >= TRACE_REWARD.reviewAfterDays) return { stars: TRACE_REWARD.review, kind: "review" };
+  if (due) return { stars: TRACE_REWARD.review, kind: "review" };
   const paid = entry.day === day ? entry.paid || 0 : 0;
   if (paid < TRACE_REWARD.repeatsPerDay) return { stars: TRACE_REWARD.repeat, kind: "repeat" };
   return { stars: 0, kind: "capped" };
 }
 // Verbucht einen gültigen Versuch; gibt die Belohnung zurück (ein Versuch wird nur einmal verbucht)
-function recordTrace(log, key, day) {
+function recordTrace(log, key, day, due) {
   const e = log[key] || { n: 0, last: null, day: null, paid: 0 };
-  const r = traceReward(e, day);
+  const r = traceReward(e, day, due);
   if (e.day !== day) { e.day = day; e.paid = 0; }
   if (r.kind === "repeat") e.paid++;
   e.n++; e.last = day; log[key] = e;
   return r;
+}
+// ---------- Wiederholungen mit Abständen (Lot 2, 12.12.2026), nur auf diesem Gerät ----------
+// Allein geschafft, wenn fällig: eine Stufe höher, nächste Wiederholung nach 1, 3, 7, 14, dann 30 Tagen.
+// Nach einem Fehler geschafft: Stufe bleibt, morgen nochmal. Fehler: eine Stufe tiefer, morgen nochmal. Sterne werden nie abgezogen.
+// Höchstens 5 Wiederholungen pro Tag, auch nach einer langen Pause.
+const SRS = { intervals: [1, 3, 7, 14, 30], perDay: 5 };
+const addDays = (day, n) => new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
+const isDue = (sk, day) => !!(sk && sk.due && sk.due <= day);
+function recordSkill(skills, id, res, day) {
+  const sk = skills[id] || (skills[id] = { a: 0, ok: 0, err: 0, help: 0, last: null, lvl: 0, due: null });
+  const wasDue = !sk.due || sk.due <= day;
+  sk.a++;
+  if (res === "ok") { sk.ok++; if (wasDue) { sk.lvl = Math.min(SRS.intervals.length, sk.lvl + 1); sk.due = addDays(day, SRS.intervals[sk.lvl - 1]); } }
+  else if (res === "help") { sk.help++; sk.due = addDays(day, 1); }
+  else { sk.err++; sk.lvl = Math.max(0, sk.lvl - 1); sk.due = addDays(day, 1); }
+  sk.last = day;
+  return sk;
+}
+// Die fälligen Fähigkeiten: die ältesten zuerst, dann die schwierigsten
+function pickReviews(skills, day, n = SRS.perDay) {
+  const hard = x => x.err - x.ok;
+  return Object.keys(skills).filter(id => isDue(skills[id], day)).sort((a, b) => {
+    const x = skills[a], y = skills[b];
+    return (x.due < y.due ? -1 : x.due > y.due ? 1 : 0) || x.lvl - y.lvl || hard(y) - hard(x) || (a < b ? -1 : 1);
+  }).slice(0, n);
 }
 // Alte Daten behalten: wer einen Buchstaben schon geschrieben hat, bekommt einen Eintrag mit 1 Versuch
 function migrateState(s) {
   if (!s.traceLog || typeof s.traceLog !== "object") s.traceLog = {};
   (s.traced || []).forEach(k => { if (!s.traceLog[k]) s.traceLog[k] = { n: 1, last: null, day: null, paid: 0 }; });
   if (!s.schema || s.schema < 2) s.schema = 2;
+  // Lot 2: aus dem Schreib-Journal und der Quiz-Statistik werden Fähigkeiten; die alten Daten bleiben unverändert
+  if (!s.skills || typeof s.skills !== "object") s.skills = {};
+  if (s.schema < 3) {
+    const day = localDay();
+    Object.entries(s.traceLog).forEach(([k, e]) => { const id = "trace:" + k, n = e.n || 1;
+      if (!s.skills[id]) s.skills[id] = { a: n, ok: n, err: 0, help: 0, last: e.last || null, lvl: 1, due: e.last ? addDays(e.last, 1) : day }; });
+    Object.entries(s.lstats || {}).forEach(([i, v]) => { const id = "quiz:ar:" + i, r = (Array.isArray(v) && v[0]) || 0, w = (Array.isArray(v) && v[1]) || 0;
+      if (!s.skills[id] && r + w) s.skills[id] = { a: r + w, ok: r, err: w, help: 0, last: null, lvl: r > w ? 1 : 0, due: day }; });
+    s.schema = 3;
+  }
   return s;
 }
 
@@ -843,6 +883,9 @@ state.traced = state.traced.map(k => typeof k === "number" ? (k === 28 ? "ar:nam
 // Hudhud 2.0, Lot 1 (11.12.2026): Sicherung der alten Daten, dann Umstellung ohne Verlust
 const BACKUP_KEY = KEY + "-vor-lot1";
 try { const raw = localStorage.getItem(KEY); if (raw && !localStorage.getItem(BACKUP_KEY) && !(JSON.parse(raw) || {}).schema) localStorage.setItem(BACKUP_KEY, raw); } catch (e) {}
+// Lot 2 (12.12.2026): Sicherung der Daten von Lot 1, bevor die Wiederholungen dazukommen
+const BACKUP2_KEY = KEY + "-vor-lot2";
+try { const raw = localStorage.getItem(KEY); if (raw && !localStorage.getItem(BACKUP2_KEY) && (JSON.parse(raw) || {}).schema === 2) localStorage.setItem(BACKUP2_KEY, raw); } catch (e) {}
 state = migrateState(state);
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 function addStars(n) {
@@ -1027,6 +1070,9 @@ function nameTraceItem() {
 nameTraceItem();
 const traceTotal = () => Object.values(TRACE_SETS).reduce((n, s) => n + s.items.length, 0);
 let traceSet = "ar", traceIndex = 0, pad = null, demo = null;
+// Lot 2: ein Buchstabe, der erst nach einem Fehler geklappt hat, kommt in dieser Sitzung nach 2 anderen noch einmal
+let traceRetry = [], traceDone = 0;
+function traceKeyPos(key) { const set = key.split(":")[0], S = TRACE_SETS[set]; const i = S ? S.items.findIndex(x => x.key === key) : -1; return i < 0 ? null : [set, i]; }
 const curItem = () => TRACE_SETS[traceSet].items[traceIndex];
 function goTrace(set, i) { traceSet = set; traceIndex = i; renderTraceChips(); showTab("spuren"); drawGuide(); }
 function renderTraceChips() {
@@ -1172,9 +1218,14 @@ function checkTrace() {
     pad.credited = true;
     const key = curItem().key;
     if (!state.traced.includes(key)) state.traced.push(key);
-    const r = recordTrace(state.traceLog, key, localDay());
+    const day = localDay(), sid = "trace:" + key;
+    const r = recordTrace(state.traceLog, key, day, isDue(state.skills[sid], day));
+    recordSkill(state.skills, sid, pad.hadError ? "help" : "ok", day);
+    traceDone++;
+    traceRetry = traceRetry.filter(x => x.key !== key);
+    if (pad.hadError) traceRetry.push({ key, at: traceDone + 2 });
     $("praise").style.color = "var(--good)";
-    const base = pad.hadError ? "Toll korrigiert! 💪" : ["Super gemacht! 🎉", "Toll! ⭐", "Mā schāʾ Allāh! 🌟", "Wunderbar! 🎈"][Math.floor(Math.random() * 4)];
+    const base = pad.hadError ? "Toll korrigiert! 💪" : r.kind === "review" ? "Gut wiederholt! 🔁" : ["Super gemacht! 🎉", "Toll! ⭐", "Mā schāʾ Allāh! 🌟", "Wunderbar! 🎈"][Math.floor(Math.random() * 4)];
     $("praise").textContent = withName(base) + (r.stars ? ` +${r.stars} ⭐` : " Probier jetzt einen anderen Buchstaben!");
     dayAdd("traces");
     yay(); confetti(); curItem().say();
@@ -1191,7 +1242,15 @@ inkCv.addEventListener("pointerdown", e => { if (!pad) return; e.preventDefault(
 inkCv.addEventListener("pointermove", e => { if (!pad || !pad.drawing) return; const p = padPoint(e); inkLine(pad.last, p); pad.last = p; });
 ["pointerup", "pointercancel"].forEach(ev => inkCv.addEventListener(ev, () => { if (pad && pad.drawing) { pad.drawing = false; checkTrace(); } }));
 $("traceClear").onclick = () => drawGuide();
-$("traceNext").onclick = () => { traceIndex = (traceIndex + 1) % TRACE_SETS[traceSet].items.length; renderTraceChips(); drawGuide(); };
+$("traceNext").onclick = () => {
+  const k = traceRetry.findIndex(x => x.at <= traceDone && x.key !== curItem().key);
+  const pos = k >= 0 && traceKeyPos(traceRetry.splice(k, 1)[0].key);
+  if (pos) [traceSet, traceIndex] = pos;
+  else traceIndex = (traceIndex + 1) % TRACE_SETS[traceSet].items.length;
+  renderTraceChips();
+  const shown = drawGuide();
+  if (pos) shown.then(() => { $("praise").style.color = "var(--grape)"; $("praise").textContent = "Noch einmal: " + curItem().label + " 💪"; });
+};
 $("traceSay").onclick = () => curItem().say();
 $("traceShow").onclick = () => { pad && pad.k.clearRect(0, 0, pad.px, pad.px); pad && (pad.done = false, pad.credited = false, pad.hadError = false); $("meter").style.width = "0%"; $("praise").textContent = ""; playDemo(); };
 addEventListener("resize", () => { if (!$("p-spuren").hidden) { pad = null; setupPad(); } });
@@ -1272,11 +1331,18 @@ function renderVocab() {
 
 // ---------- Spiele ----------
 let quiz = null;
-function startQuiz(kind) {
+function startQuiz(kind, first) {
   $("gLetters").setAttribute("aria-pressed", kind === "letters");
   $("gWords").setAttribute("aria-pressed", kind === "words");
   let q;
-  if (kind === "letters") {
+  if (kind === "review") {
+    // Meine Wiederholungen: nur die heute fälligen Quiz-Buchstaben
+    const d = localDay(), ids = todayReviews().filter(id => id.startsWith("quiz:ar:") && (id === first || state.skills[id].last !== d));
+    if (first && ids.includes(first)) ids.unshift(...ids.splice(ids.indexOf(first), 1));
+    if (!ids.length) return startQuiz("letters");
+    q = ids.map((id, k) => { const ans = +id.slice(8); return { ans, type: k % 2 ? "find" : "name",
+      opts: shuffle([ans, ...shuffle([...LETTERS.keys()].filter(x => x !== ans)).slice(0, 3)]) }; });
+  } else if (kind === "letters") {
     // Nur bekannte Buchstaben abfragen; schwierige kommen öfter dran (verteilte Wiederholung)
     const pool = state.seen.length >= 6 ? state.seen.slice() : [0, 1, 2, 3, 4, 5];
     const weight = i => { const [r, w] = state.lstats[i] || [0, 0]; return Math.max(0.4, 1 + w * 1.5 - r * 0.3); };
@@ -1303,13 +1369,14 @@ function renderQuiz() {
   const dots = quiz.q.map((_, k) => `<i class="${k < quiz.res.length ? (quiz.res[k] ? "ok" : "ko") : k === quiz.at ? "now" : ""}"></i>`).join("");
   if (quiz.at >= quiz.q.length) {
     const good = quiz.res.filter(Boolean).length;
-    const msg = good === 10 ? withName("Alles richtig! Bravo!") : good >= 7 ? "Sehr gut! Weiter so!" : "Gut gemacht! Noch einmal?";
+    const N = quiz.q.length, rev = quiz.kind === "review";
+    const msg = rev ? withName("Wiederholung geschafft! 🔁") : good === N ? withName("Alles richtig! Bravo!") : good >= 0.7 * N ? "Sehr gut! Weiter so!" : "Gut gemacht! Noch einmal?";
     box.innerHTML = `<div class="qtop"><span>Fertig!</span><div class="dots">${dots}</div></div>
-      <div class="result"><div class="score">${good} / 10</div><p style="margin:0;font-weight:800;font-size:1.3rem">${msg}</p>
+      <div class="result"><div class="score">${good} / ${N}</div><p style="margin:0;font-weight:800;font-size:1.3rem">${msg}</p>
       <p lang="ar" style="margin:0;font-size:1.6rem;font-weight:800;color:var(--grape)">مَا شَاءَ ٱللَّه</p></div>
-      <button class="big-btn" id="again">Nochmal spielen</button>`;
-    $("again").onclick = () => startQuiz(quiz.kind);
-    if (good >= 7) { confetti(150); yay(); }
+      <button class="big-btn" id="again">${rev ? "Zurück nach Hause 🏠" : "Nochmal spielen"}</button>`;
+    $("again").onclick = () => rev ? showTab("home") : startQuiz(quiz.kind);
+    if (good >= 0.7 * N) { confetti(150); yay(); }
     return;
   }
   const Q = quiz.q[quiz.at];
@@ -1329,8 +1396,8 @@ function renderQuiz() {
       : `<button data-i="${i}" lang="ar" aria-label="${LETTERS[i][2]}">${LETTERS[i][0]}</button>`).join("");
     if (Q.type === "find") cls = " glyphs";
   }
-  box.innerHTML = `<div class="qtop"><span>Frage ${quiz.at + 1} von 10</span><div class="dots">${dots}</div></div>
-    <div class="qprompt">${prompt}</div>
+  box.innerHTML = `<div class="qtop"><span>Frage ${quiz.at + 1} von ${quiz.q.length}</span><div class="dots">${dots}</div></div>
+    <div class="qprompt">${Q.retry ? `<p class="note" style="margin:0">Noch einmal 💪</p>` : ""}${prompt}</div>
     <div class="options${cls}" id="opts">${opts}</div>
     <p class="feedback" id="fb" aria-live="polite"></p>`;
   const sayIt = () => speak(Q.type === "word" ? Q.T.items[Q.ans][0] : LETTERS[Q.ans][1]);
@@ -1347,8 +1414,11 @@ function answer(btn) {
   else { btn.classList.add("ko"); fb.textContent = `Fast! Richtig ist: ${right}`; oops(); bump(btn, "wiggle"); }
   if (Q.type !== "word") {
     speak(LETTERS[Q.ans][1]);
-    const s = state.lstats[Q.ans] || [0, 0]; s[ok ? 0 : 1]++; state.lstats[Q.ans] = s; save();
+    const s = state.lstats[Q.ans] || [0, 0]; s[ok ? 0 : 1]++; state.lstats[Q.ans] = s;
+    recordSkill(state.skills, "quiz:ar:" + Q.ans, ok ? (Q.retry ? "help" : "ok") : "err", localDay()); save();
   }
+  // Lot 2: eine falsche Antwort kommt 2 Fragen später noch einmal (einmal pro Frage)
+  if (!ok && !Q.retry) quiz.q.splice(Math.min(quiz.at + 3, quiz.q.length), 0, { ...Q, retry: true, opts: shuffle(Q.opts) });
   quiz.res.push(ok);
   if (quiz.res.length === quiz.q.length) dayAdd("quiz");
   setTimeout(() => { quiz.at++; renderQuiz(); }, ok ? 1300 : 2200);
@@ -1504,6 +1574,34 @@ function renderMission() {
       return `<button class="task${ok ? " done" : ""}" data-go="${x.go}"><span class="box2">${ok ? "✓" : ""}</span><span>${x.txt}${x.need > 1 && !ok ? `<small>${D[x.k] || 0} von ${x.need}</small>` : ""}</span></button>`; }).join("")}</div>
     ${D.done ? `<p class="note" style="margin:0">Mission geschafft! Jetzt darfst du auf den Spielplatz oder eine Pause machen.</p>` : ""}`;
   $("mission").querySelectorAll(".task").forEach(b => b.onclick = () => showTab(b.dataset.go));
+  renderReviews();
+}
+// ---------- Meine Wiederholungen (Lot 2) ----------
+function reviewLabel(id) {
+  if (id.startsWith("quiz:ar:")) { const L = LETTERS[+id.slice(8)]; return L && { t: L[0], ar: true, icon: "🧠", aria: L[2] }; }
+  const pos = id.startsWith("trace:") && traceKeyPos(id.slice(6));
+  if (!pos) return null;
+  const it = TRACE_SETS[pos[0]].items[pos[1]];
+  return { t: it.t, ar: pos[0] === "ar", icon: "✏️", aria: it.label };
+}
+function todayReviews() {
+  const d = localDay();
+  if (!state.revDay || state.revDay.d !== d) { state.revDay = { d, ids: pickReviews(state.skills, d) }; save(); }
+  return state.revDay.ids.filter(id => state.skills[id] && reviewLabel(id));
+}
+function renderReviews() {
+  const box = $("reviews"), ids = todayReviews(), d = localDay();
+  box.hidden = !ids.length;
+  if (!ids.length) { box.innerHTML = ""; return; }
+  const done = ids.filter(id => state.skills[id].last === d).length;
+  box.innerHTML = `<div class="mission-head"><b>🔁 Meine Wiederholungen</b><span>${done === ids.length ? "Alles wiederholt! 🌟" : `${done} von ${ids.length} geschafft`}</span></div>
+    <div class="rvs">${ids.map(id => { const L = reviewLabel(id), ok = state.skills[id].last === d;
+      return `<button class="rv${ok ? " done" : ""}" data-id="${id}" aria-label="${L.aria}"><span${L.ar ? ' lang="ar"' : ""}>${L.t}</span><small>${ok ? "✓" : L.icon}</small></button>`; }).join("")}</div>`;
+  box.querySelectorAll(".rv").forEach(b => b.onclick = () => openReview(b.dataset.id));
+}
+function openReview(id) {
+  if (id.startsWith("trace:")) { const pos = traceKeyPos(id.slice(6)); if (pos) goTrace(pos[0], pos[1]); return; }
+  startQuiz("review", id); showTab("spiele");
 }
 
 // Buchstaben, die sich ähnlich sehen: als Ablenker trainieren sie genaues Hinschauen
@@ -2556,6 +2654,8 @@ function parentHome() {
     <div class="row"><span>${state.name || "—"} ${state.arName ? "· " + state.arName : ""}</span><button class="soft" id="rename">Modifier</button></div>
     <h3>Progrès</h3>
     <p>Arabe : ${state.seen.length}/28 lettres découvertes · Allemand : ${state.seenDe.length}/30 lettres, ${state.seenNum.length}/21 nombres · ${state.traced.length}/${traceTotal()} tracés réussis · ${state.learned.length}/38 sourates apprises · ${state.stickers.length}/24 stickers · ${state.stars} étoiles</p>
+    <p>Révisions : ${todayReviews().length} prévues aujourd'hui · ${Object.values(state.skills).filter(x => x.lvl >= 4).length} lettres bien ancrées (révisées avec succès après 7 jours ou plus)</p>
+    <p class="note">Révision intelligente : une lettre réussie seule revient après 1, 3, 7, 14 puis 30 jours ; une lettre ratée revient plus tard dans la séance et le lendemain. Au plus 5 révisions par jour, même après une longue pause. Tout reste sur cet appareil.</p>
     <h3>Conseils pour un enfant de 6 ans</h3>
     <p class="note">Conseil d'organisation : un jour « arabe » (lettres, Coran), un jour « allemand » (ABC, nombres), avec un seul objectif court par séance.</p>
     <ul>
@@ -2573,7 +2673,8 @@ function parentHome() {
     <div class="row"><button class="soft" id="copyBackup">Copier le code</button></div>
     <textarea id="restoreIn" aria-label="Coller un code de sauvegarde" placeholder="Collez ici un code de sauvegarde"></textarea>
     <div class="row"><button class="soft" id="restore">Restaurer</button><span class="note" id="restoreMsg"></span></div>
-    ${localStorage.getItem(BACKUP_KEY) ? `<p class="note">Une copie des progrès d'avant la mise à jour du 11 décembre 2026 est gardée sur cet appareil.</p><div class="row"><button class="soft" id="restoreLot1">Revenir aux progrès d'avant la mise à jour</button></div>` : ""}
+    ${localStorage.getItem(BACKUP_KEY) ? `<p class="note">Une copie des progrès d'avant la mise à jour Hudhud 2.0 est gardée sur cet appareil.</p><div class="row"><button class="soft" id="restoreLot1">Revenir aux progrès d'avant la mise à jour</button></div>` : ""}
+    ${localStorage.getItem(BACKUP2_KEY) ? `<p class="note">Une copie des progrès d'avant l'ajout des révisions (12 décembre 2026) est gardée sur cet appareil.</p><div class="row"><button class="soft" id="restoreLot2">Revenir aux progrès d'avant les révisions</button></div>` : ""}
     <div class="row"><button class="big-btn" id="parentClose">Retour à Hudhud</button></div>
     <details><summary class="note">Tout effacer</summary><p class="note">Efface toutes les étoiles et tous les progrès sur cet appareil.</p><button class="soft" id="wipe" style="border-color:var(--bad);color:var(--bad)">Oui, tout effacer</button></details>`;
   $("limits").querySelectorAll("button").forEach(b => b.onclick = () => { state.limit = +b.dataset.m; save(); parentHome(); });
@@ -2591,14 +2692,19 @@ function parentHome() {
       if (!v.startsWith("HUDHUD1:")) throw 0;
       const s = JSON.parse(decodeURIComponent(escape(atob(v.slice(8)))));
       if (typeof s !== "object" || typeof s.stars !== "number") throw 0;
-      state = migrateState({ ...state, ...s }); save(); location.reload();
+      const base = { ...state }; ["traceLog", "skills", "schema", "revDay"].forEach(k => delete base[k]);
+      state = migrateState({ ...base, ...s }); save(); location.reload();
     } catch (e) { $("restoreMsg").textContent = "Ce code n'est pas valide. Vérifiez qu'il est copié en entier."; }
   };
   if ($("restoreLot1")) $("restoreLot1").onclick = () => {
     if (!confirm("Revenir aux progrès d'avant la mise à jour ? Les étoiles gagnées depuis seront perdues.")) return;
     try { state = migrateState(JSON.parse(localStorage.getItem(BACKUP_KEY))); save(); location.reload(); } catch (e) { $("restoreMsg").textContent = "La copie n'a pas pu être lue."; }
   };
-  $("wipe").onclick = () => { state = { stars: 0, seen: [], traced: [], learned: [], stickers: [], usage: {}, limit: state.limit, seenDe: [], seenNum: [], name: state.name, arName: state.arName, day: null, learnDays: 0, lstats: {}, kstep: {}, breakEvery: state.breakEvery, traceLog: {}, schema: 2 }; save(); location.reload(); };
+  if ($("restoreLot2")) $("restoreLot2").onclick = () => {
+    if (!confirm("Revenir aux progrès d'avant les révisions ? Les étoiles gagnées depuis seront perdues.")) return;
+    try { state = migrateState(JSON.parse(localStorage.getItem(BACKUP2_KEY))); save(); location.reload(); } catch (e) { $("restoreMsg").textContent = "La copie n'a pas pu être lue."; }
+  };
+  $("wipe").onclick = () => { state = { stars: 0, seen: [], traced: [], learned: [], stickers: [], usage: {}, limit: state.limit, seenDe: [], seenNum: [], name: state.name, arName: state.arName, day: null, learnDays: 0, lstats: {}, kstep: {}, breakEvery: state.breakEvery, traceLog: {}, skills: {}, schema: 3 }; save(); location.reload(); };
 }
 $("parentBtn").onclick = openParent;
 // Gedrückthalten statt Tippen: ein Kind, das weiter auf den Bildschirm tippt, öffnet so nicht aus Versehen den Elternbereich
