@@ -146,7 +146,7 @@ await page2.screenshot({ path: "/tmp/hudhud-lot2-home-iphone.png" });
 
 // 12. Nouvel enfant : pas de carte vide
 const page3 = await openWith(null);
-check("nouvel appareil sans données : pas de carte de révision", await page3.evaluate(() => $("reviews").hidden));
+check("nouvel appareil sans données : carte visible avec un message (lot 3)", await page3.evaluate(() => !$("reviews").hidden && /Noch nichts zu wiederholen/.test($("reviews").textContent)));
 
 check("aucune erreur JavaScript", errors.length === 0, errors.join(" | "));
 await browser.close(); server.close();

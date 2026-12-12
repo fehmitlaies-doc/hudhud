@@ -10,7 +10,7 @@ Hudhud Family Lab seulement. Un lot à la fois, avec les retours de l'enfant ava
 - La « révision programmée » remplace la règle simple des 3 jours du lot 1.
 - Reste à faire : fiches pour les mots, les sons, les nombres et le Coran.
 
-## Lot 3 — Parcours et expérience
+## Lot 3 — Parcours et expérience (3a fait le 12 déc. : « Weiterlernen », voir `hudhud-2-lot3.md`)
 - Référentiel de compétences : oral, phonologie, lettres, tracé, formes des lettres, harakat, syllabes, décodage, vocabulaire, phrases, histoires.
 - Bouton « Weiterlernen » (parcours conseillé). Libre accès conservé. Niveau réglable par le parent, sans test stressant.
 - Audit des écrans : lisibilité de l'arabe, RTL, taille des boutons, consignes, sons.

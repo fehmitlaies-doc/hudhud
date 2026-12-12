@@ -358,6 +358,11 @@ button, a, input { touch-action: manipulation }
 .task.done .box2 { background: var(--leaf); border-color: var(--leaf); color: #fff }
 .task small { display: block; color: var(--muted); font-weight: 600 }
 .reviews { border-color: var(--sea) }
+.reviews .empty { margin: 0; font-weight: 600; color: var(--muted) }
+.next-btn { border: 0; border-radius: 24px; background: var(--leaf); color: #fff; padding: 12px 20px; display: grid; gap: 2px; justify-items: start; text-align: start; font-weight: 800; font-size: 1.35rem; box-shadow: 0 5px 0 #2f9a5c; line-height: 1.2 }
+.next-btn small { font-size: 1rem; font-weight: 700; opacity: .95 }
+.next-btn small span[lang="ar"] { font-size: 1.4rem }
+.next-btn.done { background: var(--sun-soft); color: var(--ink); box-shadow: 0 5px 0 var(--line) }
 .rvs { display: flex; flex-wrap: wrap; gap: 8px }
 .rv { border: 0; border-radius: 16px; background: var(--sea-soft); min-width: 60px; padding: 6px 12px; display: grid; justify-items: center; font-size: 1.6rem; font-weight: 800; line-height: 1.15 }
 .rv small { font-size: .8rem; color: var(--muted) }
@@ -456,8 +461,9 @@ body.no-scroll { overflow: hidden }
     </div>
   </header>
   <p class="bubble" id="bubble" aria-live="polite">Salām! Ich bin Hudhud. Sammle Sterne, dann darfst du spielen!</p>
+  <button class="next-btn" id="weiter"></button>
   <section class="mission" id="mission" aria-label="Mission des Tages"></section>
-  <section class="mission reviews" id="reviews" aria-label="Meine Wiederholungen" hidden></section>
+  <section class="mission reviews" id="reviews" aria-label="Meine Wiederholungen"></section>
 
   <nav class="worlds" role="tablist" aria-label="Welten">
     <button role="tab" id="tab-buchstaben" data-tab="buchstaben" class="c-sun"><span class="pic" aria-hidden="true">🔤</span>Buchstaben<span lang="ar">الحُرُوف</span></button>
@@ -1591,13 +1597,33 @@ function todayReviews() {
 }
 function renderReviews() {
   const box = $("reviews"), ids = todayReviews(), d = localDay();
-  box.hidden = !ids.length;
-  if (!ids.length) { box.innerHTML = ""; return; }
+  renderWeiter();
+  // Lot 3: die Karte bleibt immer sichtbar, damit Kind und Eltern sie finden
+  if (!ids.length) {
+    box.innerHTML = `<div class="mission-head"><b>🔁 Meine Wiederholungen</b></div><p class="empty">${Object.keys(state.skills).length
+      ? "Heute gibt es nichts zu wiederholen. 🌟" : "Noch nichts zu wiederholen. Schreib einen Buchstaben: morgen kommt er hier wieder! ✏️"}</p>`;
+    return;
+  }
   const done = ids.filter(id => state.skills[id].last === d).length;
   box.innerHTML = `<div class="mission-head"><b>🔁 Meine Wiederholungen</b><span>${done === ids.length ? "Alles wiederholt! 🌟" : `${done} von ${ids.length} geschafft`}</span></div>
     <div class="rvs">${ids.map(id => { const L = reviewLabel(id), ok = state.skills[id].last === d;
       return `<button class="rv${ok ? " done" : ""}" data-id="${id}" aria-label="${L.aria}"><span${L.ar ? ' lang="ar"' : ""}>${L.t}</span><small>${ok ? "✓" : L.icon}</small></button>`; }).join("")}</div>`;
   box.querySelectorAll(".rv").forEach(b => b.onclick = () => openReview(b.dataset.id));
+}
+// ---------- Weiterlernen (Lot 3): ein Knopf für den nächsten sinnvollen Schritt ----------
+// Zuerst die Wiederholungen des Tages, dann die Mission. Danach: fertig für heute, ohne die Sitzung zu verlängern.
+function nextStep() {
+  const d = localDay(), rv = todayReviews().find(id => state.skills[id].last !== d);
+  if (rv) { const L = reviewLabel(rv); return { html: `Wiederholen: <span${L.ar ? ' lang="ar"' : ""}>${L.t}</span> ${L.icon}`, go: () => openReview(rv) }; }
+  const D = ensureDay(), t = missionTasks().find(x => (D[x.k] || 0) < x.need);
+  if (t) return { html: t.txt, go: () => showTab(t.go) };
+  return null;
+}
+function renderWeiter() {
+  const b = $("weiter"), n = nextStep();
+  b.classList.toggle("done", !n);
+  b.innerHTML = n ? `▶️ Weiterlernen<small>${n.html}</small>` : `🌙 Für heute alles geschafft!<small>Mā schāʾ Allāh! Jetzt eine Pause, oder ab auf den Spielplatz.</small>`;
+  b.onclick = () => n ? n.go() : hudhud(withName("Mā schāʾ Allāh! Für heute bist du fertig! 🌙"));
 }
 function openReview(id) {
   if (id.startsWith("trace:")) { const pos = traceKeyPos(id.slice(6)); if (pos) goTrace(pos[0], pos[1]); return; }
